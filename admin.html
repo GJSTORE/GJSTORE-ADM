@@ -6023,7 +6023,7 @@
     let gaModoAtual = "top", gaItens = [], gaPoll = null, gaFilaAtual = "", gaTent = 0, gaPedAtual = null;
     const gaEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     const gaMil = n => n >= 1000 ? (n / 1000).toLocaleString("pt-BR") + " mil" : String(n || 0);
-    const GA_WPP_PADRAO = "(21) 97055-2698"; // mesmo da arte automática (SESSOES-APP/scripts/arte_produto.py)
+    const GA_WPP_PADRAO = "(21) 97036-3062"; // WhatsApp pessoal do dono (decisão 04/12); o bot (arte_produto.py) segue com o da loja
     const gaWpp = () => { try { return localStorage.getItem("ga_wpp") || GA_WPP_PADRAO; } catch (e) { return GA_WPP_PADRAO; } };
     const gaCusto = d => Number(d.custo_total || d.preco || 0);
     const gaVenda = i => Number((document.getElementById("gaSug" + i) || {}).value) || gaItens[i].preco_sugerido || 0;
