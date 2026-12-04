@@ -3698,6 +3698,9 @@
         <button class="mais-item" onclick="closeMaisSheet();goPage('abertura',document.getElementById('nav-mais'))">
           <span class="mais-ico">🏪</span>Vitrine da home
         </button>
+        <button class="mais-item" onclick="closeMaisSheet();goPage('garimpo',document.getElementById('nav-mais'))">
+          <span class="mais-ico">⛏️</span>Garimpo
+        </button>
       </div>
     </div>
 
@@ -3840,6 +3843,35 @@
         <div style="font-size:12px;color:var(--muted);margin:3px 0 10px;line-height:1.5">Automática: os 8 primeiros produtos da categoria Celular, na ordem da planilha. Para mudar, mude a ordem na planilha ou retire o produto do ar.</div>
         <div id="vtCel"></div>
       </div>
+    </div>
+
+    <div class="page" id="page-garimpo">
+      <div style="font-family:var(--H);font-weight:800;font-size:17px;margin-bottom:4px">⛏️ Garimpo</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.5">Pesquisa no Mercado Livre feita pelo servidor. Peça aqui, acompanhe e cadastre o que gostar.</div>
+      <div style="display:flex;gap:6px;margin-bottom:10px" id="gaModos">
+        <button class="cb-b" data-m="top" onclick="gaModo('top')">🔥 Mais vendidos</button>
+        <button class="cb-b" data-m="buscar" onclick="gaModo('buscar')">🔎 Buscar</button>
+        <button class="cb-b" data-m="tendencias" onclick="gaModo('tendencias')">📈 Tendências</button>
+      </div>
+      <div class="fg" id="gaTermoBox"><label class="fl" id="gaTermoLbl">Nicho</label><input class="fi" id="gaTermo" placeholder="ex.: fone de ouvido" autocomplete="off"></div>
+      <div style="display:flex;gap:8px">
+        <div class="fg" style="flex:1"><label class="fl">Quantos</label><input class="fi" id="gaQtd" type="number" min="1" max="20" value="10"></div>
+        <div class="fg" style="flex:1" id="gaMinBox"><label class="fl">Custo mín R$</label><input class="fi" id="gaMin" type="number" inputmode="decimal"></div>
+        <div class="fg" style="flex:1" id="gaMaxBox"><label class="fl">Custo máx R$</label><input class="fi" id="gaMax" type="number" inputmode="decimal"></div>
+      </div>
+      <button class="savebtn" style="margin-bottom:8px" id="gaBtn" onclick="gaPedir()">⛏️ Garimpar</button>
+      <div id="gaStatus" style="font-size:13px;color:var(--muted);min-height:18px;margin-bottom:10px"></div>
+      <div id="gaFiltros" style="display:none;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12px">
+        Ordenar: <select class="fi" id="gaOrd" style="width:auto;padding:4px 8px" onchange="gaRender()">
+          <option value="pontuacao">Recomendação</option><option value="vendidos">Mais vendidos</option>
+          <option value="-vendidos">Menos vendidos</option><option value="nota">Nota</option>
+          <option value="-preco">Menor custo</option><option value="preco">Maior custo</option></select>
+        <label><input type="checkbox" id="gaSoRec" onchange="gaRender()"> só recomendados</label>
+        <label><input type="checkbox" id="gaSemDup" onchange="gaRender()"> esconder os que já vendo</label>
+      </div>
+      <div id="gaRes"></div>
+      <div style="font-family:var(--H);font-weight:800;font-size:14px;margin:18px 0 6px">Últimas buscas</div>
+      <div id="gaHist" style="font-size:13px"></div>
     </div>
 
     <div class="page" id="page-destaques">
@@ -5096,7 +5128,7 @@
     }
 
     // NAVIGATION
-    const MAIS_PAGES = ["cobrar", "doc", "mkt", "cat", "analytics", "cupons", "op", "clientes", "automacoes", "destaques", "abertura"];
+    const MAIS_PAGES = ["cobrar", "doc", "mkt", "cat", "analytics", "cupons", "op", "clientes", "automacoes", "destaques", "abertura", "garimpo"];
     function goPage(id, btn) {
       // score foi unificado em clientes
       if (id === "score") { goPage("clientes", btn); return; }
@@ -5128,6 +5160,7 @@
       if (id === "automacoes") loadAutoMeta();
       if (id === "destaques") loadDestaques();
       if (id === "abertura") loadAbertura();
+      if (id === "garimpo") loadGarimpo();
     }
 
     // ── PRODUTO DA ABERTURA ── grava o ID na Config (PRODUTO_ABERTURA); "AUTO" = a loja escolhe sozinha
@@ -5983,6 +6016,137 @@
           allProds = []; await loadProds();
         } else toast(res.erro || res.error || "Erro", "err");
       } catch (e) { toast("Erro de conexão", "err"); }
+    }
+
+    // ── GARIMPO ── painel só pede/mostra; quem pesquisa é o servidor (MARKET_ORCHESTRATOR/garimpo.py fila)
+    let gaModoAtual = "top", gaItens = [], gaPoll = null, gaFilaAtual = "";
+    const gaEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    const gaNum = v => (v === "" || v == null || isNaN(Number(v))) ? null : Number(v);
+    const gaMil = n => n >= 1000 ? (n / 1000).toLocaleString("pt-BR") + " mil" : String(n || 0);
+    function gaModo(m) {
+      gaModoAtual = m;
+      document.querySelectorAll("#gaModos button").forEach(b => b.style.outline = b.dataset.m === m ? "2px solid var(--accent, #7c5cff)" : "");
+      document.getElementById("gaTermoBox").style.display = m === "tendencias" ? "none" : "";
+      document.getElementById("gaMinBox").style.display = document.getElementById("gaMaxBox").style.display = m === "tendencias" ? "none" : "";
+      document.getElementById("gaTermoLbl").textContent = m === "top" ? "Nicho (ou código MLB…)" : "Produto";
+    }
+    async function loadGarimpo() {
+      gaModo(gaModoAtual);
+      try {
+        const r = await apiGet("garimpoListar");
+        if (!r.ok) throw new Error(r.error || "erro");
+        document.getElementById("gaHist").innerHTML = (r.fila || []).map(f =>
+          `<div onclick="gaAbrir('${gaEsc(f.ID)}')" style="cursor:pointer;padding:8px 10px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px">
+            <b>${gaEsc(f.Modo === "top" ? "🔥" : f.Modo === "buscar" ? "🔎" : "📈")} ${gaEsc(f.Termo || "tendências")}</b>
+            <span style="color:var(--muted)"> · ${gaEsc(f.Status)}${f.Msg ? " · " + gaEsc(f.Msg) : ""}</span></div>`).join("") || "<div style='color:var(--muted)'>Nenhuma ainda.</div>";
+      } catch (e) { document.getElementById("gaHist").textContent = "Não carregou: " + e.message; }
+    }
+    async function gaPedir() {
+      const termo = document.getElementById("gaTermo").value.trim();
+      if (gaModoAtual !== "tendencias" && !termo) { toast("Digite o nicho ou produto", "err"); return; }
+      const btn = document.getElementById("gaBtn"); btn.disabled = true;
+      try {
+        const r = await apiPost("garimpoPedir", { modo: gaModoAtual, termo, qtd: document.getElementById("gaQtd").value,
+          min: document.getElementById("gaMin").value, max: document.getElementById("gaMax").value });
+        if (!r.ok) throw new Error(r.error || "erro");
+        toast("Pedido enviado ao servidor ⛏️");
+        gaAbrir(r.id);
+      } catch (e) { toast("Falhou: " + e.message, "err"); }
+      finally { btn.disabled = false; }
+    }
+    async function gaAbrir(id) {
+      gaFilaAtual = id; clearTimeout(gaPoll);
+      const st = document.getElementById("gaStatus");
+      try {
+        const r = await apiGet("garimpoListar", { filaId: id });
+        if (gaFilaAtual !== id) return;
+        if (!r.ok) throw new Error(r.error || "erro");
+        const ped = r.pedido;
+        gaItens = r.resultados || [];
+        if (ped.Status === "na fila" || ped.Status === "buscando") {
+          st.textContent = `⏳ ${ped.Status === "na fila" ? "Na fila do servidor…" : "Buscando " + (ped.Msg || "…")}`;
+          gaPoll = setTimeout(() => gaAbrir(id), 8000);
+        } else {
+          st.textContent = ped.Status === "pronto" ? `✅ ${ped.Msg || ""} · ${ped.Termo || "tendências"}` : `⚠️ ${ped.Msg || "erro"}`;
+          loadGarimpo();
+        }
+        gaRender(ped.Modo);
+      } catch (e) { st.textContent = "Erro: " + e.message; }
+    }
+    function gaRender(modo) {
+      const box = document.getElementById("gaRes");
+      if (modo === "tendencias" || (gaItens[0] && gaItens[0].termo && !gaItens[0].preco)) {
+        document.getElementById("gaFiltros").style.display = "none";
+        box.innerHTML = gaItens.map(t => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px">
+          <span>${gaEsc(t.pos)}º · ${gaEsc(t.termo)}</span><button class="cb-b" onclick="gaBuscarTermo(${gaEsc(JSON.stringify(t.termo))})">🔎 Garimpar</button></div>`).join("");
+        return;
+      }
+      document.getElementById("gaFiltros").style.display = gaItens.length ? "flex" : "none";
+      const ord = document.getElementById("gaOrd").value, desc = !ord.startsWith("-"), k = ord.replace("-", "");
+      let lista = gaItens.map((d, i) => Object.assign({ _i: i }, d));
+      if (document.getElementById("gaSoRec").checked) lista = lista.filter(d => d.recomendado);
+      if (document.getElementById("gaSemDup").checked) lista = lista.filter(d => !d.duplicado_de);
+      lista.sort((a, b) => ((Number(b[k]) || 0) - (Number(a[k]) || 0)) * (desc ? 1 : -1));
+      box.innerHTML = lista.map(d => `<div style="background:var(--d2);border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:10px">
+        <div style="display:flex;gap:10px">
+          <img src="${gaEsc((d.fotos || [])[0] || "")}" loading="lazy" style="width:84px;height:84px;object-fit:contain;background:#fff;border-radius:10px;flex-shrink:0">
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:700;font-size:13px;line-height:1.3">${gaEsc(d.titulo)}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:3px">Custo ${fmt(d.preco)} · +${gaMil(d.vendidos)} vendidos · ★ ${gaEsc(d.nota || "—")} (${gaEsc(d.n_aval || 0)})</div>
+            <div style="font-size:12px;margin-top:3px">${d.recomendado ? "👍 Recomendado" : "👎 Fraco"} · nota ${gaEsc(d.pontuacao)}/100</div>
+            ${d.duplicado_de ? `<div style="font-size:12px;color:#e0a100;margin-top:3px">⚠ Parecido com “${gaEsc(d.duplicado_de)}” (já no catálogo)</div>` : ""}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px">Vender por R$
+          <input class="fi" id="gaSug${d._i}" type="number" step="0.01" value="${gaEsc(d.preco_sugerido)}" style="width:110px;padding:4px 8px">
+          <span style="color:var(--muted)">lucro ≈ <span id="gaLuc${d._i}">${fmt((d.preco_sugerido || 0) - (d.preco || 0))}</span></span>
+        </div>
+        <div id="gaFotos${d._i}" style="display:none;gap:6px;overflow-x:auto;margin-top:8px"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+          <button class="cb-b" onclick="gaVerFotos(${d._i})">🖼️ Fotos (${(d.fotos || []).length})</button>
+          <a class="cb-b" style="text-decoration:none;display:inline-block" href="${gaEsc(d.link)}" target="_blank" rel="noopener">🔗 Ver no ML</a>
+          <button class="cb-b" onclick="gaPrompt(${d._i})">🎨 Prompt arte/vídeo</button>
+          <button class="cb-b cb-b-g" onclick="gaCadastrar(${d._i})">➕ Cadastrar</button>
+        </div></div>`).join("") || (gaItens.length ? "<div style='color:var(--muted)'>Nada com esse filtro.</div>" : "");
+      lista.forEach(d => { const el = document.getElementById("gaSug" + d._i);
+        if (el) el.oninput = () => document.getElementById("gaLuc" + d._i).textContent = fmt((Number(el.value) || 0) - (d.preco || 0)); });
+    }
+    function gaBuscarTermo(t) { gaModo("buscar"); document.getElementById("gaTermo").value = t; gaPedir(); }
+    function gaVerFotos(i) {
+      const el = document.getElementById("gaFotos" + i);
+      if (el.style.display === "flex") { el.style.display = "none"; return; }
+      el.innerHTML = (gaItens[i].fotos || []).map(u => `<a href="${gaEsc(u)}" target="_blank" rel="noopener"><img src="${gaEsc(u)}" loading="lazy" style="height:90px;border-radius:8px;background:#fff"></a>`).join("");
+      el.style.display = "flex";
+    }
+    function gaPrompt(i) {
+      const d = gaItens[i], venda = Number(document.getElementById("gaSug" + i).value) || d.preco_sugerido;
+      const txt = `Crie uma arte para Instagram (feed 1080x1350 e story 1080x1920) e um roteiro de vídeo curto (15–30 s, Reels/Status) para a GJ STORE vender este produto:\n` +
+        `Produto: ${d.titulo}\nPreço de venda: ${fmt(venda)}\nDestaques (da descrição): ${String(d.descricao || "").replace(/\s+/g, " ").slice(0, 600)}\n` +
+        `Fotos (use estas, frente do produto primeiro):\n${(d.fotos || []).slice(0, 6).join("\n")}\n` +
+        (d.pasta ? `Pasta no servidor com todas as fotos: ${d.pasta}\n` : "") +
+        `Tom: direto, confiável, com chamada para o WhatsApp. Não citar Mercado Livre.`;
+      navigator.clipboard.writeText(txt).then(() => toast("Prompt copiado — cole no chat 🎨"), () => { prompt("Copie o prompt:", txt); });
+    }
+    async function gaCadastrar(i) {
+      const d = gaItens[i], venda = document.getElementById("gaSug" + i).value;
+      openModal();
+      document.getElementById("mtitle").textContent = "Novo Produto (Garimpo)";
+      document.getElementById("fnome").value = d.titulo || "";
+      document.getElementById("fdesc").value = d.descricao || "";
+      document.getElementById("fpreco").value = venda || "";
+      document.getElementById("fCustoUnit").value = d.preco || "";
+      document.getElementById("fforn").value = JSON.stringify([{ nome: "Mercado Livre" + (d.vendedor ? " - " + d.vendedor : ""), custo: d.preco, link: d.link }]);
+      // Fotos: baixa do ML e sobe no Openinary do servidor (mesmo caminho do upload manual). Só as 3 primeiras.
+      const fotos = (d.fotos || []).slice(0, 3);
+      for (let n = 0; n < fotos.length; n++) {
+        try {
+          toast(`Enviando foto ${n + 1} de ${fotos.length} ao servidor…`);
+          const b = await (await fetch(fotos[n])).blob();
+          const url = await openinaryUpload(new File([b], `garimpo_${n + 1}.jpg`, { type: b.type || "image/jpeg" }), "gjstore/garimpo");
+          addPreview(url);
+        } catch (e) { toast(`Foto ${n + 1} não subiu: ${e.message}`, "err"); }
+      }
+      toast("Confira categoria e dados, depois Salvar ✅");
     }
 
     // MODAL PRODUTO
@@ -12326,7 +12490,7 @@
         '<button class="cb-b" onclick="cbCopiar(cbMsg(cbCur),\'Mensagem copiada ✅\');cbFechar()">📋 Copiar mensagem de cobrança</button>' +
         '<button class="cb-b" onclick="cbCopiar(CB_PIX.tel,\'Número do Pix copiado ✅\');cbFechar()">💠 Copiar nº do Pix (' + CB_PIX.telFmt + ')</button>' +
         '<button class="cb-b" onclick="cbCopiar(cbPixValor(cbQuanto(cbCur)),\'Valor copiado ✅\');cbFechar()">💰 Copiar valor (' + fmt(cbQuanto(c)) + ')</button>' +
-        (c.telefone ? '<a class="cb-b" href="tel:+55' + cbEsc(c.telefone) + '">📞 Ligar</a>' : "") +
+        (c.telefone ? '<a class="cb-b" style="text-decoration:none;display:inline-block" href="tel:+55' + cbEsc(c.telefone) + '">📞 Ligar</a>' : "") +
         '<button class="cb-b" style="color:var(--r);border-color:rgba(244,67,54,.35)" onclick="cbSheetExcluir(cbCur)">🗑️ Excluir pedido / cobrança</button>' + '</div>');
     }
     // 🗑️ Excluir (03/10/2026) — marca o pedido como "Deletado" (recuperável); some da Cobrar e dos relatórios.
