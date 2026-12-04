@@ -6332,10 +6332,11 @@
       ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:flex;align-items:flex-end;justify-content:center";
       ov.innerHTML = `<div style="background:var(--d1,#0b1219);border-radius:16px 16px 0 0;padding:14px;width:100%;max-width:520px;max-height:88vh;overflow:auto">
         <div style="font-weight:800;font-size:15px;margin-bottom:4px">Fotos para o produto</div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">A loja usa até 3 (Imagem 1–3). Toque para marcar; a ordem é a da marcação.</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Toque nas fotos que quer, <b>na ordem</b>: a 1ª vira a capa. Pode marcar todas (até 15).</div>
         <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
-          ${[1, 3, 4].map(n => `<button class="cb-b" onclick="gaPickN(${n})">${n} primeira${n > 1 ? "s" : ""}</button>`).join("")}
-          <button class="cb-b" onclick="gaPickN(0)">Nenhuma</button></div>
+          ${[3, 4].map(n => `<button class="cb-b" onclick="gaPickN(${n})">${n} primeiras</button>`).join("")}
+          <button class="cb-b" onclick="gaPickN(${Math.min(fotos.length, 15)})">Todas (${Math.min(fotos.length, 15)})</button>
+          <button class="cb-b" onclick="gaPickN(0)">Limpar</button></div>
         <div id="gaPickGrid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">${fotos.map((u, n) =>
           `<div data-n="${n}" onclick="gaPickTog(${n})" style="position:relative;border:3px solid transparent;border-radius:10px;overflow:hidden;background:#fff;cursor:pointer">
             <img src="${gaEsc(u)}" loading="lazy" style="width:100%;aspect-ratio:1;object-fit:contain;display:block">
@@ -6347,7 +6348,7 @@
           <button class="cb-b cb-b-g" style="flex:2" id="gaPickOk" onclick="gaPickConfirma(${i})">Enviar fotos e abrir cadastro</button></div></div>`;
       document.body.appendChild(ov);
       window._gaSel = [];
-      gaPickN(Math.min(3, fotos.length));
+      gaPickN(0); // começa vazio: dono escolhe quais e em que ordem (as 3 primeiras nem sempre são as boas)
     }
     function gaPickDesenha() {
       document.querySelectorAll("#gaPickGrid > div").forEach(el => {
@@ -6361,9 +6362,10 @@
     // Fotos sobem pelo SERVIDOR (robô tem a chave do Openinary) — o celular não pede chave (04/12: dono travou no prompt)
     async function gaPickConfirma(i) {
       const d = gaItens[i], msg = document.getElementById("gaPickMsg"), ok = document.getElementById("gaPickOk");
-      const sel = window._gaSel.slice(0, 3);
-      if (window._gaSel.length > 3) toast("A loja mostra só 3 fotos: vou usar as 3 primeiras marcadas", "err");
+      const sel = window._gaSel.slice(0, 15);
+      if (window._gaSel.length > 15) toast("Máximo 15 fotos: vou usar as 15 primeiras marcadas", "err");
       if (!gaPedAtual || d.pos == null) { msg.textContent = "⚠️ Abra o pedido de novo (Últimas buscas) e tente."; return; }
+      if (!sel.length && (d.fotos || []).length) { msg.textContent = "👆 Toque nas fotos que quer usar (ou em “Todas”)."; return; }
       ok.disabled = true;
       let urls = [];
       if (sel.length) {
@@ -6441,7 +6443,7 @@
       document.getElementById("fCustoUnit").value = p["Custo_Unitario"] || "";
       const prevEl = document.getElementById("previews");
       prevEl.innerHTML = "";
-      [p["Imagem 1 (URL)"], p["Imagem 2 (URL)"], p["Imagem 3 (URL)"], p["Vídeo (URL)"]].forEach(u => { if (u) addPreview(u); });
+      [p["Imagem 1 (URL)"], p["Imagem 2 (URL)"], p["Imagem 3 (URL)"], ..._fotosExtras(p), p["Vídeo (URL)"]].forEach(u => { if (u) addPreview(u); });
       document.getElementById("moverlay").classList.remove("hidden");
       document.body.style.overflow = "hidden";
       _renderVarSwatches();
@@ -6584,6 +6586,8 @@
     function upLeave() { document.getElementById("uparea").classList.remove("drag"); }
     function upDrop(e) { e.preventDefault(); upLeave(); handleFiles(e.dataTransfer.files); }
 
+    // Fotos além da Imagem 1–3: coluna "Imagens Extras (URLs)", uma URL por linha (04/12)
+    function _fotosExtras(p) { return String((p && p["Imagens Extras (URLs)"]) || "").split(/\s+/).filter(u => /^https?:\/\//.test(u)); }
     async function salvarProd() {
       const nome = document.getElementById("fnome").value.trim();
       const cat = document.getElementById("fcat").value;
@@ -6593,7 +6597,7 @@
       if (!mediaUrls.filter(u => !_isVideoUrl(u)).length && !confirm("Este produto está SEM FOTO. Salvar assim mesmo?")) return;
       const btn = document.getElementById("savebtn");
       btn.disabled = true; btn.textContent = "⏳ Salvando...";
-      const _imgs = mediaUrls.filter(u => !_isVideoUrl(u)).slice(0, 3); // ordem do reorder = Imagem 1/2/3
+      const _imgs = mediaUrls.filter(u => !_isVideoUrl(u)).slice(0, 15); // ordem do reorder = Imagem 1/2/3 + extras
       const _vid = mediaUrls.find(_isVideoUrl) || "";
       const params = {
         "ID": document.getElementById("fid").value || "",
@@ -6617,6 +6621,7 @@
         "Imagem 1 (URL)": _imgs[0] || "",
         "Imagem 2 (URL)": _imgs[1] || "",
         "Imagem 3 (URL)": _imgs[2] || "",
+        "Imagens Extras (URLs)": _imgs.slice(3).join("\n"), // 04/12: 4ª foto em diante (galeria da loja)
         "Vídeo (URL)": _vid || "",
       };
       try {
