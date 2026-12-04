@@ -3859,6 +3859,7 @@
         <div class="fg" style="flex:1" id="gaMinBox"><label class="fl">Custo mín R$</label><input class="fi" id="gaMin" type="number" inputmode="decimal"></div>
         <div class="fg" style="flex:1" id="gaMaxBox"><label class="fl">Custo máx R$</label><input class="fi" id="gaMax" type="number" inputmode="decimal"></div>
       </div>
+      <div class="fg"><label class="fl">Seu WhatsApp nas artes</label><input class="fi" id="gaWpp" inputmode="tel" onchange="try{localStorage.setItem('ga_wpp',this.value.trim())}catch(e){}"></div>
       <button class="savebtn" style="margin-bottom:8px" id="gaBtn" onclick="gaPedir()">⛏️ Garimpar</button>
       <div id="gaStatus" style="font-size:13px;color:var(--muted);min-height:18px;margin-bottom:10px"></div>
       <div id="gaFiltros" style="display:none;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12px">
@@ -6019,34 +6020,49 @@
     }
 
     // ── GARIMPO ── painel só pede/mostra; quem pesquisa é o servidor (MARKET_ORCHESTRATOR/garimpo.py fila)
-    let gaModoAtual = "top", gaItens = [], gaPoll = null, gaFilaAtual = "", gaTent = 0;
+    let gaModoAtual = "top", gaItens = [], gaPoll = null, gaFilaAtual = "", gaTent = 0, gaPedAtual = null;
     const gaEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-    const gaNum = v => (v === "" || v == null || isNaN(Number(v))) ? null : Number(v);
     const gaMil = n => n >= 1000 ? (n / 1000).toLocaleString("pt-BR") + " mil" : String(n || 0);
+    const GA_WPP_PADRAO = "(21) 97055-2698"; // mesmo da arte automática (SESSOES-APP/scripts/arte_produto.py)
+    const gaWpp = () => { try { return localStorage.getItem("ga_wpp") || GA_WPP_PADRAO; } catch (e) { return GA_WPP_PADRAO; } };
+    const gaCusto = d => Number(d.custo_total || d.preco || 0);
+    const gaVenda = i => Number((document.getElementById("gaSug" + i) || {}).value) || gaItens[i].preco_sugerido || 0;
     function gaModo(m) {
       gaModoAtual = m;
-      document.querySelectorAll("#gaModos button").forEach(b => b.style.outline = b.dataset.m === m ? "2px solid var(--accent, #7c5cff)" : "");
+      document.querySelectorAll("#gaModos button").forEach(b => b.style.outline = b.dataset.m === m ? "2px solid var(--g, #00e676)" : "");
       document.getElementById("gaTermoBox").style.display = m === "tendencias" ? "none" : "";
       document.getElementById("gaMinBox").style.display = document.getElementById("gaMaxBox").style.display = m === "tendencias" ? "none" : "";
-      document.getElementById("gaTermoLbl").textContent = m === "top" ? "Nicho (ou código MLB…)" : "Produto";
+      document.getElementById("gaTermoLbl").textContent = m === "top" ? "Nicho (ou código MLB…)" : "Produto ou link do Mercado Livre";
+      document.getElementById("gaTermo").placeholder = m === "top" ? "ex.: fone de ouvido" : "ex.: cadeira gamer · ou cole o link";
+    }
+    // Link do ML → forma curta (o campo Termo da planilha aceita 120 caracteres)
+    function gaLinkCurto(t) {
+      if (!/^https?:\/\//i.test(t)) return t;
+      let m = t.match(/\/p\/(MLB\d+)/i); if (m) return "https://www.mercadolivre.com.br/p/" + m[1].toUpperCase();
+      m = t.match(/\/up\/(MLBU\d+)/i); if (m) return "https://www.mercadolivre.com.br/up/" + m[1].toUpperCase();
+      m = t.match(/(MLB)-?(\d{6,})/i); if (m) return "https://produto.mercadolivre.com.br/MLB-" + m[2];
+      return t.split("?")[0].slice(0, 120); // link curto do app (mercadolivre.com/sec/…)
     }
     async function loadGarimpo() {
       gaModo(gaModoAtual);
+      document.getElementById("gaWpp").value = gaWpp();
       try {
         const r = await apiGet("garimpoListar");
         if (!r.ok) throw new Error(r.error || "erro");
-        document.getElementById("gaHist").innerHTML = (r.fila || []).map(f =>
+        document.getElementById("gaHist").innerHTML = (r.fila || []).filter(f => !String(f.Termo || "").startsWith("#")).map(f =>
           `<div onclick="gaAbrir('${gaEsc(f.ID)}')" style="cursor:pointer;padding:8px 10px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px">
-            <b>${gaEsc(f.Modo === "top" ? "🔥" : f.Modo === "buscar" ? "🔎" : "📈")} ${gaEsc(f.Termo || "tendências")}</b>
+            <b>${f.Modo === "top" ? "🔥" : f.Modo === "buscar" ? (/^http/.test(f.Termo) ? "🔗" : "🔎") : "📈"} ${gaEsc(String(f.Termo || "tendências").slice(0, 60))}</b>
             <span style="color:var(--muted)"> · ${gaEsc(f.Status)}${f.Msg ? " · " + gaEsc(f.Msg) : ""}</span></div>`).join("") || "<div style='color:var(--muted)'>Nenhuma ainda.</div>";
       } catch (e) { document.getElementById("gaHist").textContent = "Não carregou: " + e.message; }
     }
     async function gaPedir() {
-      const termo = document.getElementById("gaTermo").value.trim();
-      if (gaModoAtual !== "tendencias" && !termo) { toast("Digite o nicho ou produto", "err"); return; }
+      let termo = document.getElementById("gaTermo").value.trim();
+      if (gaModoAtual !== "tendencias" && !termo) { toast("Digite o nicho, o produto ou cole o link", "err"); return; }
+      const link = /^https?:\/\//i.test(termo);
+      if (link) termo = gaLinkCurto(termo);
       const btn = document.getElementById("gaBtn"); btn.disabled = true;
       try {
-        const r = await apiPost("garimpoPedir", { modo: gaModoAtual, termo, qtd: document.getElementById("gaQtd").value,
+        const r = await apiPost("garimpoPedir", { modo: link ? "buscar" : gaModoAtual, termo, qtd: link ? 1 : document.getElementById("gaQtd").value,
           min: document.getElementById("gaMin").value, max: document.getElementById("gaMax").value });
         if (!r.ok) throw new Error(r.error || "erro");
         toast("Pedido enviado ao servidor ⛏️");
@@ -6062,19 +6078,19 @@
         const r = await apiGet("garimpoListar", { filaId: id });
         if (gaFilaAtual !== id) return;
         if (!r.ok) throw new Error(r.error || "erro");
-        const ped = r.pedido;
-        gaItens = r.resultados || [];
+        const ped = r.pedido; gaPedAtual = ped; gaTent = 0;
+        gaItens = (r.resultados || []).sort((a, b) => (a.pos || 0) - (b.pos || 0));
         if (ped.Status === "na fila" || ped.Status === "buscando") {
           st.textContent = `⏳ ${ped.Status === "na fila" ? "Na fila do servidor…" : "Buscando " + (ped.Msg || "…")}`;
           gaPoll = setTimeout(() => gaAbrir(id), 8000);
         } else {
-          st.textContent = ped.Status === "pronto" ? `✅ ${ped.Msg || ""} · ${ped.Termo || "tendências"}` : `⚠️ ${ped.Msg || "erro"}`;
+          st.textContent = ped.Status === "pronto" ? `✅ ${ped.Msg || ""} · ${String(ped.Termo || "tendências").slice(0, 50)}` : `⚠️ ${ped.Msg || "erro"}`;
           loadGarimpo();
         }
         gaRender(ped.Modo);
       } catch (e) {
         // Apps Script às vezes passa de 20 s: o pedido já está no servidor, então tenta de novo em vez de desistir
-        gaTent = (gaFilaAtual === id ? gaTent : 0) + 1;
+        gaTent++;
         if (gaTent <= 12) { st.textContent = "⏳ Conexão lenta, tentando de novo… (" + gaTent + ")"; gaPoll = setTimeout(() => gaAbrir(id), 6000); }
         else st.textContent = "Erro: " + e.message + " — veja em 'Últimas buscas'";
       }
@@ -6093,66 +6109,165 @@
       if (document.getElementById("gaSoRec").checked) lista = lista.filter(d => d.recomendado);
       if (document.getElementById("gaSemDup").checked) lista = lista.filter(d => !d.duplicado_de);
       lista.sort((a, b) => ((Number(b[k]) || 0) - (Number(a[k]) || 0)) * (desc ? 1 : -1));
+      const freteTxt = d => d.frete == null ? "frete ?" : d.frete === 0 ? "frete grátis" : "frete " + fmt(d.frete);
       box.innerHTML = lista.map(d => `<div style="background:var(--d2);border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:10px">
         <div style="display:flex;gap:10px">
           <img src="${gaEsc((d.fotos || [])[0] || "")}" loading="lazy" style="width:84px;height:84px;object-fit:contain;background:#fff;border-radius:10px;flex-shrink:0">
           <div style="min-width:0;flex:1">
             <div style="font-weight:700;font-size:13px;line-height:1.3">${gaEsc(d.titulo)}</div>
-            <div style="font-size:12px;color:var(--muted);margin-top:3px">Custo ${fmt(d.preco)} · +${gaMil(d.vendidos)} vendidos · ★ ${gaEsc(d.nota || "—")} (${gaEsc(d.n_aval || 0)})</div>
+            <div style="margin-top:4px;font-size:15px;font-weight:800">Custo ${fmt(d.preco)}
+              ${d.preco_original ? `<s style="font-size:12px;color:var(--muted);font-weight:400">${fmt(d.preco_original)}</s>` : ""}</div>
+            <div style="font-size:12px;color:var(--muted)">${gaEsc(freteTxt(d))} · total ${fmt(gaCusto(d))}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">+${gaMil(d.vendidos)} vendidos · ★ ${gaEsc(d.nota || "—")} (${gaEsc(d.n_aval || 0)}) · ${(d.fotos || []).length} fotos${(d.videos || []).length ? " · 🎬 vídeo" : ""}</div>
             <div style="font-size:12px;margin-top:3px">${d.recomendado ? "👍 Recomendado" : "👎 Fraco"} · nota ${gaEsc(d.pontuacao)}/100</div>
             ${d.duplicado_de ? `<div style="font-size:12px;color:#e0a100;margin-top:3px">⚠ Parecido com “${gaEsc(d.duplicado_de)}” (já no catálogo)</div>` : ""}
           </div>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px">Vender por R$
+        <div style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;flex-wrap:wrap">Vender por R$
           <input class="fi" id="gaSug${d._i}" type="number" step="0.01" value="${gaEsc(d.preco_sugerido)}" style="width:110px;padding:4px 8px">
-          <span style="color:var(--muted)">lucro ≈ <span id="gaLuc${d._i}">${fmt((d.preco_sugerido || 0) - (d.preco || 0))}</span></span>
+          <span style="color:var(--muted)">lucro ≈ <b id="gaLuc${d._i}">${fmt((d.preco_sugerido || 0) - gaCusto(d))}</b></span>
         </div>
+        <div id="gaDet${d._i}" style="display:none;margin-top:8px;font-size:12px;line-height:1.5"></div>
         <div id="gaFotos${d._i}" style="display:none;gap:6px;overflow-x:auto;margin-top:8px"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-          <button class="cb-b" onclick="gaVerFotos(${d._i})">🖼️ Fotos (${(d.fotos || []).length})</button>
-          <a class="cb-b" style="text-decoration:none;display:inline-block" href="${gaEsc(d.link)}" target="_blank" rel="noopener">🔗 Ver no ML</a>
-          <button class="cb-b" onclick="gaPrompt(${d._i})">🎨 Prompt arte/vídeo</button>
+          <button class="cb-b" onclick="gaDetalhes(${d._i})">📋 Detalhes</button>
+          <button class="cb-b" onclick="gaVerFotos(${d._i})">🖼️ Fotos</button>
+          <a class="cb-b" style="text-decoration:none;display:inline-block" href="${gaEsc(d.link)}" target="_blank" rel="noopener">🔗 ML</a>
+          <button class="cb-b" onclick="gaArte(${d._i})">🎨 Arte+vídeo</button>
+          <button class="cb-b" onclick="gaPrompt(${d._i},'img')">✍️ Prompt imagem</button>
+          <button class="cb-b" onclick="gaPrompt(${d._i},'video')">🎬 Prompt vídeo</button>
+          <button class="cb-b" onclick="gaCompartilhar(${d._i})">📤 Compartilhar</button>
           <button class="cb-b cb-b-g" onclick="gaCadastrar(${d._i})">➕ Cadastrar</button>
         </div></div>`).join("") || (gaItens.length ? "<div style='color:var(--muted)'>Nada com esse filtro.</div>" : "");
       lista.forEach(d => { const el = document.getElementById("gaSug" + d._i);
-        if (el) el.oninput = () => document.getElementById("gaLuc" + d._i).textContent = fmt((Number(el.value) || 0) - (d.preco || 0)); });
+        if (el) el.oninput = () => document.getElementById("gaLuc" + d._i).textContent = fmt((Number(el.value) || 0) - gaCusto(d)); });
     }
     function gaBuscarTermo(t) { gaModo("buscar"); document.getElementById("gaTermo").value = t; gaPedir(); }
+    function gaFichaLinhas(d, max) { return Object.entries(d.ficha || {}).slice(0, max || 99).map(([k, v]) => `${k}: ${v}`); }
+    function gaDetalhes(i) {
+      const el = document.getElementById("gaDet" + i), d = gaItens[i];
+      if (el.style.display === "block") { el.style.display = "none"; return; }
+      const ficha = gaFichaLinhas(d);
+      el.innerHTML = `${(d.cores || []).length ? `<div><b>Cores:</b> ${gaEsc(d.cores.join(", "))}</div>` : ""}
+        ${d.frete_txt ? `<div><b>Entrega:</b> ${gaEsc(d.frete_txt)}</div>` : ""}
+        ${(d.destaques || []).length ? `<div style="margin-top:6px"><b>Destaques</b><ul style="margin:2px 0 0 16px">${d.destaques.map(x => `<li>${gaEsc(x)}</li>`).join("")}</ul></div>` : ""}
+        ${ficha.length ? `<div style="margin-top:6px"><b>Características</b><div style="max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px">${ficha.map(gaEsc).join("<br>")}</div></div>` : ""}
+        <div style="margin-top:6px"><b>Descrição</b><div style="max-height:200px;overflow:auto;white-space:pre-wrap;border:1px solid var(--border);border-radius:8px;padding:6px">${gaEsc(d.descricao || "—")}</div></div>`;
+      el.style.display = "block";
+    }
     function gaVerFotos(i) {
       const el = document.getElementById("gaFotos" + i);
       if (el.style.display === "flex") { el.style.display = "none"; return; }
       el.innerHTML = (gaItens[i].fotos || []).map(u => `<a href="${gaEsc(u)}" target="_blank" rel="noopener"><img src="${gaEsc(u)}" loading="lazy" style="height:90px;border-radius:8px;background:#fff"></a>`).join("");
       el.style.display = "flex";
     }
-    function gaPrompt(i) {
-      const d = gaItens[i], venda = Number(document.getElementById("gaSug" + i).value) || d.preco_sugerido;
-      const txt = `Crie uma arte para Instagram (feed 1080x1350 e story 1080x1920) e um roteiro de vídeo curto (15–30 s, Reels/Status) para a GJ STORE vender este produto:\n` +
-        `Produto: ${d.titulo}\nPreço de venda: ${fmt(venda)}\nDestaques (da descrição): ${String(d.descricao || "").replace(/\s+/g, " ").slice(0, 600)}\n` +
-        `Fotos (use estas, frente do produto primeiro):\n${(d.fotos || []).slice(0, 6).join("\n")}\n` +
-        (d.pasta ? `Pasta no servidor com todas as fotos: ${d.pasta}\n` : "") +
-        `Tom: direto, confiável, com chamada para o WhatsApp. Não citar Mercado Livre.`;
-      navigator.clipboard.writeText(txt).then(() => toast("Prompt copiado — cole no chat 🎨"), () => { prompt("Copie o prompt:", txt); });
+    function gaTextoVenda(d, venda) {
+      return `${d.titulo}\n${(d.destaques || []).slice(0, 4).map(x => "✅ " + x).join("\n")}\n💰 ${fmt(venda)}\n📲 WhatsApp ${gaWpp()}`;
     }
-    async function gaCadastrar(i) {
-      const d = gaItens[i], venda = document.getElementById("gaSug" + i).value;
+    function gaPrompt(i, tipo) {
+      const d = gaItens[i], venda = gaVenda(i);
+      const ficha = gaFichaLinhas(d, 25).join("\n- ");
+      const comum = `Produto: ${d.titulo}\nPreço de venda: ${fmt(venda)} (pode parcelar: "30 dias pra pagar, sujeito a análise")\nWhatsApp: ${gaWpp()}\n` +
+        (d.cores && d.cores.length ? `Cores: ${d.cores.join(", ")}\n` : "") +
+        `Destaques:\n- ${(d.destaques || []).join("\n- ") || "—"}\nCaracterísticas (ficha do anúncio):\n- ${ficha || "—"}\n` +
+        `Descrição do fornecedor (resumo): ${String(d.descricao || "").replace(/\s+/g, " ").slice(0, 700)}\n` +
+        `Fotos: ${(d.fotos || []).slice(0, 8).join(" ")}\n` + (d.pasta ? `Pasta no servidor (fotos${(d.videos_baixados || []).length ? " e vídeo do anúncio" : ""}): ${d.pasta}\n` : "") +
+        `Regras: mostrar o que o cliente quer saber antes de comprar — medidas, cor, material/resistência, qualidade, o que vem na caixa, para quem serve. Só afirmar o que está na ficha/fotos (não inventar spec). Não citar Mercado Livre nem o preço de custo.`;
+      const txt = tipo === "video"
+        ? `Crie um vídeo vertical 1080x1920 de 15–30 s para a GJ STORE vender este produto, seguindo o padrão dos vídeos já aprovados (GJ STORE/mind/video-receita.md e artes_redes/video_pisca_led/): gancho na dor/resultado em 1–3 s → produto → características que o cliente quer ver (medida, cor, resistência, qualidade) → usos → cena de preço com slam + calendário "30 DIAS PRA PAGAR" (sujeito a análise) → WhatsApp. Cenas de 2–3 s, legenda palavra a palavra, voz pt-BR-FranciscaNeural, música/SFX sintetizados, QA de colisão (mind/02_Padroes_Globais/qa-video-blindado.md). Use o vídeo do anúncio se existir na pasta.\n\n${comum}`
+        : `Crie as artes de divulgação da GJ STORE para este produto: post feed 1080x1350, story 1080x1920 e um carrossel de 3–5 cards (capa com preço; medidas; cores; diferenciais/qualidade; chamada pro WhatsApp). Visual no padrão GJ (tema neon, logo GJ STORE/icon-512.png; base pronta em SESSOES-APP/scripts/arte_produto.py). Use a foto de frente do produto como principal.\n\n${comum}`;
+      navigator.clipboard.writeText(txt).then(() => toast(`Prompt de ${tipo === "video" ? "vídeo" : "imagem"} copiado — cole no chat 🎨`), () => { prompt("Copie o prompt:", txt); });
+    }
+    async function gaArte(i) {
+      const d = gaItens[i], venda = gaVenda(i);
+      if (!gaPedAtual) return;
+      try {
+        // shortcut: pedido de arte vai pela fila no campo Termo ("#arte …") p/ não mudar o Apps Script
+        const r = await apiPost("garimpoPedir", { modo: "buscar", termo: `#arte ${gaPedAtual.ID} ${d.pos} ${venda.toFixed(2)} ${gaWpp()}`, qtd: 1 });
+        if (!r.ok) throw new Error(r.error || "erro");
+        toast("Gerando arte (feed + story) e vídeo — chega no seu Telegram em ~1 min 📲");
+      } catch (e) { toast("Falhou: " + e.message, "err"); }
+    }
+    async function gaBlobs(urls) {
+      const out = [];
+      for (let n = 0; n < urls.length; n++) {
+        const b = await (await fetch(urls[n])).blob();
+        out.push(new File([b], `produto_${n + 1}.jpg`, { type: b.type || "image/jpeg" }));
+      }
+      return out;
+    }
+    async function gaCompartilhar(i) {
+      const d = gaItens[i], texto = gaTextoVenda(d, gaVenda(i));
+      try {
+        const files = await gaBlobs((d.fotos || []).slice(0, 4));
+        if (navigator.canShare && navigator.canShare({ files })) await navigator.share({ files, text: texto });
+        else if (navigator.share) await navigator.share({ text: texto });
+        else { await navigator.clipboard.writeText(texto); toast("Texto copiado (este aparelho não compartilha fotos)"); }
+      } catch (e) { if (e.name !== "AbortError") toast("Não compartilhou: " + e.message, "err"); }
+    }
+    // Cadastrar: 1) escolher fotos  2) subir no Openinary (servidor)  3) só então abrir o formulário preenchido
+    function gaCadastrar(i) {
+      const d = gaItens[i], fotos = d.fotos || [];
+      const ov = document.createElement("div"); ov.id = "gaPick";
+      ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:flex;align-items:flex-end;justify-content:center";
+      ov.innerHTML = `<div style="background:var(--d1,#0b1219);border-radius:16px 16px 0 0;padding:14px;width:100%;max-width:520px;max-height:88vh;overflow:auto">
+        <div style="font-weight:800;font-size:15px;margin-bottom:4px">Fotos para o produto</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">A loja usa até 3 (Imagem 1–3). Toque para marcar; a ordem é a da marcação.</div>
+        <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+          ${[1, 3, 4].map(n => `<button class="cb-b" onclick="gaPickN(${n})">${n} primeira${n > 1 ? "s" : ""}</button>`).join("")}
+          <button class="cb-b" onclick="gaPickN(0)">Nenhuma</button></div>
+        <div id="gaPickGrid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">${fotos.map((u, n) =>
+          `<div data-n="${n}" onclick="gaPickTog(${n})" style="position:relative;border:3px solid transparent;border-radius:10px;overflow:hidden;background:#fff;cursor:pointer">
+            <img src="${gaEsc(u)}" loading="lazy" style="width:100%;aspect-ratio:1;object-fit:contain;display:block">
+            <span style="position:absolute;top:3px;left:3px;background:var(--g,#00e676);color:#04140b;border-radius:10px;font-size:11px;font-weight:800;padding:0 6px;display:none"></span></div>`).join("")}</div>
+        ${(d.videos_baixados || []).length ? `<div style="font-size:12px;color:var(--muted);margin-top:8px">🎬 O vídeo do anúncio está salvo no servidor e vai junto no botão “Arte+vídeo” (Telegram).</div>` : ""}
+        <div id="gaPickMsg" style="font-size:13px;margin-top:10px;min-height:18px"></div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button class="cb-b" style="flex:1" onclick="document.getElementById('gaPick').remove()">Cancelar</button>
+          <button class="cb-b cb-b-g" style="flex:2" id="gaPickOk" onclick="gaPickConfirma(${i})">Enviar fotos e abrir cadastro</button></div></div>`;
+      document.body.appendChild(ov);
+      window._gaSel = [];
+      gaPickN(Math.min(3, fotos.length));
+    }
+    function gaPickDesenha() {
+      document.querySelectorAll("#gaPickGrid > div").forEach(el => {
+        const pos = window._gaSel.indexOf(Number(el.dataset.n));
+        el.style.borderColor = pos >= 0 ? "var(--g,#00e676)" : "transparent";
+        const tag = el.querySelector("span"); tag.style.display = pos >= 0 ? "block" : "none"; tag.textContent = pos + 1;
+      });
+    }
+    function gaPickN(n) { window._gaSel = [...Array(n).keys()].filter(k => document.querySelector(`#gaPickGrid > div[data-n="${k}"]`)); gaPickDesenha(); }
+    function gaPickTog(n) { const s = window._gaSel, p = s.indexOf(n); p >= 0 ? s.splice(p, 1) : s.push(n); gaPickDesenha(); }
+    async function gaPickConfirma(i) {
+      const d = gaItens[i], msg = document.getElementById("gaPickMsg"), ok = document.getElementById("gaPickOk");
+      const escolhidas = window._gaSel.map(n => d.fotos[n]);
+      if (escolhidas.length > 3) toast("A loja mostra só 3 fotos: vou usar as 3 primeiras marcadas", "err");
+      ok.disabled = true;
+      const urls = [];
+      for (let n = 0; n < Math.min(escolhidas.length, 3); n++) {
+        msg.textContent = `⏳ Enviando foto ${n + 1} de ${Math.min(escolhidas.length, 3)} ao servidor…`;
+        try {
+          const [f] = await gaBlobs([escolhidas[n]]);
+          urls.push(await openinaryUpload(f, "gjstore/garimpo"));
+        } catch (e) {
+          msg.innerHTML = `⚠️ Foto ${n + 1} não subiu: ${gaEsc(e.message)}`;
+          ok.disabled = false; ok.textContent = "Tentar de novo";
+          return; // não abre o cadastro sem as fotos (era assim que a cadeira gamer ficou sem imagem)
+        }
+      }
+      document.getElementById("gaPick").remove();
+      const ficha = gaFichaLinhas(d, 20);
       openModal();
       document.getElementById("mtitle").textContent = "Novo Produto (Garimpo)";
       document.getElementById("fnome").value = d.titulo || "";
-      document.getElementById("fdesc").value = d.descricao || "";
-      document.getElementById("fpreco").value = venda || "";
-      document.getElementById("fCustoUnit").value = d.preco || "";
-      document.getElementById("fforn").value = JSON.stringify([{ nome: "Mercado Livre" + (d.vendedor ? " - " + d.vendedor : ""), custo: d.preco, link: d.link }]);
-      // Fotos: baixa do ML e sobe no Openinary do servidor (mesmo caminho do upload manual). Só as 3 primeiras.
-      const fotos = (d.fotos || []).slice(0, 3);
-      for (let n = 0; n < fotos.length; n++) {
-        try {
-          toast(`Enviando foto ${n + 1} de ${fotos.length} ao servidor…`);
-          const b = await (await fetch(fotos[n])).blob();
-          const url = await openinaryUpload(new File([b], `garimpo_${n + 1}.jpg`, { type: b.type || "image/jpeg" }), "gjstore/garimpo");
-          addPreview(url);
-        } catch (e) { toast(`Foto ${n + 1} não subiu: ${e.message}`, "err"); }
-      }
-      toast("Confira categoria e dados, depois Salvar ✅");
+      document.getElementById("fdesc").value = [d.descricao || "",
+        (d.cores || []).length ? "Cores: " + d.cores.join(", ") : "",
+        ficha.length ? "Características:\n- " + ficha.join("\n- ") : ""].filter(Boolean).join("\n\n");
+      document.getElementById("fpreco").value = gaVenda(i) || "";
+      document.getElementById("fCustoUnit").value = gaCusto(d) || "";
+      document.getElementById("fforn").value = JSON.stringify([{ nome: "Mercado Livre" + (d.vendedor ? " - " + d.vendedor : ""), custo: gaCusto(d), frete: d.frete, link: d.link }]);
+      urls.forEach(addPreview);
+      toast(`✅ ${urls.length} foto(s) no servidor — confira a categoria e Salve`);
     }
 
     // MODAL PRODUTO
