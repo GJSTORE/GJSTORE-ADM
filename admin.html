@@ -6019,7 +6019,7 @@
     }
 
     // ── GARIMPO ── painel só pede/mostra; quem pesquisa é o servidor (MARKET_ORCHESTRATOR/garimpo.py fila)
-    let gaModoAtual = "top", gaItens = [], gaPoll = null, gaFilaAtual = "";
+    let gaModoAtual = "top", gaItens = [], gaPoll = null, gaFilaAtual = "", gaTent = 0;
     const gaEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     const gaNum = v => (v === "" || v == null || isNaN(Number(v))) ? null : Number(v);
     const gaMil = n => n >= 1000 ? (n / 1000).toLocaleString("pt-BR") + " mil" : String(n || 0);
@@ -6055,6 +6055,7 @@
       finally { btn.disabled = false; }
     }
     async function gaAbrir(id) {
+      if (gaFilaAtual !== id) gaTent = 0;
       gaFilaAtual = id; clearTimeout(gaPoll);
       const st = document.getElementById("gaStatus");
       try {
@@ -6071,7 +6072,12 @@
           loadGarimpo();
         }
         gaRender(ped.Modo);
-      } catch (e) { st.textContent = "Erro: " + e.message; }
+      } catch (e) {
+        // Apps Script às vezes passa de 20 s: o pedido já está no servidor, então tenta de novo em vez de desistir
+        gaTent = (gaFilaAtual === id ? gaTent : 0) + 1;
+        if (gaTent <= 12) { st.textContent = "⏳ Conexão lenta, tentando de novo… (" + gaTent + ")"; gaPoll = setTimeout(() => gaAbrir(id), 6000); }
+        else st.textContent = "Erro: " + e.message + " — veja em 'Últimas buscas'";
+      }
     }
     function gaRender(modo) {
       const box = document.getElementById("gaRes");
