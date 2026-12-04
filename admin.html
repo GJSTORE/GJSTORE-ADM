@@ -6238,19 +6238,30 @@
     }
     function gaPickN(n) { window._gaSel = [...Array(n).keys()].filter(k => document.querySelector(`#gaPickGrid > div[data-n="${k}"]`)); gaPickDesenha(); }
     function gaPickTog(n) { const s = window._gaSel, p = s.indexOf(n); p >= 0 ? s.splice(p, 1) : s.push(n); gaPickDesenha(); }
+    // Fotos sobem pelo SERVIDOR (robô tem a chave do Openinary) — o celular não pede chave (04/12: dono travou no prompt)
     async function gaPickConfirma(i) {
       const d = gaItens[i], msg = document.getElementById("gaPickMsg"), ok = document.getElementById("gaPickOk");
-      const escolhidas = window._gaSel.map(n => d.fotos[n]);
-      if (escolhidas.length > 3) toast("A loja mostra só 3 fotos: vou usar as 3 primeiras marcadas", "err");
+      const sel = window._gaSel.slice(0, 3);
+      if (window._gaSel.length > 3) toast("A loja mostra só 3 fotos: vou usar as 3 primeiras marcadas", "err");
+      if (!gaPedAtual || d.pos == null) { msg.textContent = "⚠️ Abra o pedido de novo (Últimas buscas) e tente."; return; }
       ok.disabled = true;
-      const urls = [];
-      for (let n = 0; n < Math.min(escolhidas.length, 3); n++) {
-        msg.textContent = `⏳ Enviando foto ${n + 1} de ${Math.min(escolhidas.length, 3)} ao servidor…`;
+      let urls = [];
+      if (sel.length) {
         try {
-          const [f] = await gaBlobs([escolhidas[n]]);
-          urls.push(await openinaryUpload(f, "gjstore/garimpo"));
+          msg.textContent = "⏳ Pedindo ao servidor para subir " + sel.length + " foto(s)…";
+          const r = await apiPost("garimpoPedir", { modo: "buscar", termo: `#fotos ${gaPedAtual.ID} ${d.pos} ${sel.join(",")}`, qtd: 1 });
+          if (!r.ok) throw new Error(r.error || "erro");
+          for (let t = 0; t < 40; t++) {  // até ~2 min (robô olha a fila a cada 8 s)
+            await new Promise(res => setTimeout(res, 3000));
+            let l; try { l = await apiGet("garimpoListar", { filaId: r.id }); } catch (e) { continue; }
+            const st = l && l.pedido && l.pedido.Status;
+            msg.textContent = st === "na fila" ? "⏳ Na fila do servidor…" : "⏳ Servidor enviando as fotos…";
+            if (st === "pronto") { urls = ((l.resultados || [])[0] || {}).urls || []; break; }
+            if (st === "erro") throw new Error(l.pedido.Msg || "erro no servidor");
+          }
+          if (!urls.length) throw new Error("o servidor não respondeu a tempo");
         } catch (e) {
-          msg.innerHTML = `⚠️ Foto ${n + 1} não subiu: ${gaEsc(e.message)}`;
+          msg.innerHTML = `⚠️ Fotos não subiram: ${gaEsc(e.message)}`;
           ok.disabled = false; ok.textContent = "Tentar de novo";
           return; // não abre o cadastro sem as fotos (era assim que a cadeira gamer ficou sem imagem)
         }
