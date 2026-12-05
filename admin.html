@@ -3877,11 +3877,28 @@
         <label><input type="checkbox" id="gaSemDup" onchange="gaRender()"> esconder os que já vendo</label>
       </div>
       <div id="gaRes"></div>
-      <div id="gaPostBar" style="display:none;position:sticky;bottom:72px;z-index:5;background:var(--d2);border:1px solid var(--g,#00e676);border-radius:14px;padding:10px;margin:8px 0;gap:8px;align-items:center;flex-wrap:wrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 6px">
+        <div style="font-family:var(--H);font-weight:800;font-size:14px">📣 Postagem do dia</div>
+        <button class="cb-b" onclick="gaLojaAbrir()">📦 Adicionar da loja</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Marque ☑ nos garimpados e/ou adicione produtos da loja. A abertura sai primeiro, depois um post por produto.</div>
+      <div id="gaLoja" style="display:none;margin-bottom:10px">
+        <div style="display:flex;gap:6px"><input class="fi" id="gaLojaQ" placeholder="buscar produto da loja" autocomplete="off" oninput="gaLojaFiltrar()">
+          <button class="cb-b" onclick="document.getElementById('gaLoja').style.display='none'">Fechar</button></div>
+        <div id="gaLojaRes" style="margin-top:8px;font-size:13px;max-height:320px;overflow:auto"></div>
+      </div>
+      <div id="gaPostBar" style="display:none;position:sticky;bottom:72px;z-index:5;background:var(--d2);border:1px solid var(--g,#00e676);border-radius:14px;padding:10px;margin:8px 0;flex-direction:column;gap:8px">
         <b id="gaPostN" style="font-size:13px"></b>
-        <select class="fi" id="gaPostTipo" style="width:auto;padding:4px 8px"><option value="ambos">Imagem + vídeo</option><option value="img">Só imagem</option><option value="video">Só vídeo</option></select>
-        <button class="cb-b cb-b-g" onclick="gaPostPreparar()">📣 Preparar para postar</button>
-        <button class="cb-b" onclick="gaPostLimpar()">Limpar</button>
+        <div id="gaPostItens" style="max-height:130px;overflow:auto;font-size:12px"></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label style="font-size:12px"><input type="checkbox" id="gaPostAb" checked onchange="gaLS('ga_post_ab', this.checked ? '1' : '0')"> abertura</label>
+          <input class="fi" id="gaPostFrase" placeholder="Novidades de hoje 🔥" style="flex:1;min-width:140px;padding:4px 8px" onchange="gaLS('ga_post_frase', this.value)">
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <select class="fi" id="gaPostTipo" style="width:auto;padding:4px 8px"><option value="ambos">Imagem + vídeo</option><option value="img">Só imagem</option><option value="video">Só vídeo</option></select>
+          <button class="cb-b cb-b-g" onclick="gaPostPreparar()">📣 Preparar para postar</button>
+          <button class="cb-b" onclick="gaPostLimpar()">Limpar</button>
+        </div>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 6px">
         <div style="font-family:var(--H);font-weight:800;font-size:14px">📚 Já garimpados</div>
@@ -6254,9 +6271,61 @@
       gaRender(gaPedAtual && gaPedAtual.Modo);
     }
     function gaPostBarra() {
-      const n = Object.keys(gaPostSel).length, bar = document.getElementById("gaPostBar");
-      bar.style.display = n ? "flex" : "none";
-      document.getElementById("gaPostN").textContent = n + " produto(s) para postar";
+      const ks = Object.keys(gaPostSel), bar = document.getElementById("gaPostBar");
+      bar.style.display = ks.length ? "flex" : "none";
+      document.getElementById("gaPostN").textContent = ks.length + " produto(s) para postar";
+      document.getElementById("gaPostItens").innerHTML = ks.map(k => { const x = gaPostSel[k];
+        return `<div style="display:flex;gap:6px;align-items:center;padding:3px 0;border-bottom:1px solid var(--border)">
+          <span>${x.loja ? "📦" : "⛏️"}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${gaEsc(x.titulo)}</span>
+          <span style="color:var(--muted)">${fmt(x.preco)}</span>
+          ${x.loja ? `<button class="cb-b" style="font-size:11px;padding:2px 6px" onclick="gaPostFotosLoja('${gaEsc(k)}')">📷 ${x.fotos.length}</button>` : `<span style="color:var(--muted)">📷 ${x.fotos.length}</span>`}
+          <button class="cb-b" style="font-size:11px;padding:2px 6px" onclick="gaPostTirar('${gaEsc(k)}')">✕</button></div>`; }).join("");
+      const ab = gaLS("ga_post_ab"), fr = gaLS("ga_post_frase");
+      if (ab !== null) document.getElementById("gaPostAb").checked = ab !== "0";
+      if (fr && !document.getElementById("gaPostFrase").value) document.getElementById("gaPostFrase").value = fr;
+    }
+    function gaPostTirar(k) { delete gaPostSel[k]; gaPostBarra(); if (gaPedAtual && gaPedAtual.Modo !== "post") gaRender(gaPedAtual.Modo); }
+    // ── Produtos da LOJA na postagem (catálogo carregado só quando abre)
+    let gaCatalogo = null;
+    const gaFotosLoja = p => [p["Imagem 1 (URL)"], p["Imagem 2 (URL)"], p["Imagem 3 (URL)"], ..._fotosExtras(p)].filter(u => /^https?:\/\//.test(String(u || "")));
+    const gaPrecoLoja = p => { const pm = Number(p["Preço Promo (R$)"] || 0), pr = Number(p["Preço (R$)"] || 0); return pm > 0 ? pm : pr; };
+    async function gaLojaAbrir() {
+      const box = document.getElementById("gaLoja"); box.style.display = "block";
+      if (!gaCatalogo) {
+        document.getElementById("gaLojaRes").textContent = "⏳ Carregando produtos da loja…";
+        try {
+          const r = await apiGet("getProdutos", { verTodos: "1" });
+          gaCatalogo = (r.produtos || []).filter(p => String(p["Status"] || "Ativo") !== "Inativo" && gaFotosLoja(p).length);
+        } catch (e) { document.getElementById("gaLojaRes").textContent = "Erro: " + e.message; return; }
+      }
+      gaLojaFiltrar(); document.getElementById("gaLojaQ").focus();
+    }
+    function gaLojaFiltrar() {
+      const sa = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const ws = sa(document.getElementById("gaLojaQ").value).split(/\s+/).filter(Boolean);
+      const lista = (gaCatalogo || []).filter(p => ws.every(w => sa(p["Nome do Produto"]).includes(w))).slice(0, 40);
+      document.getElementById("gaLojaRes").innerHTML = lista.map(p => { const k = "loja:" + p["ID"], ja = !!gaPostSel[k];
+        return `<div style="display:flex;gap:8px;align-items:center;padding:6px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px">
+          <img src="${gaEsc(gaFotosLoja(p)[0])}" loading="lazy" style="width:44px;height:44px;object-fit:contain;background:#fff;border-radius:8px;flex-shrink:0">
+          <div style="min-width:0;flex:1"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${gaEsc(p["Nome do Produto"])}</div>
+            <div style="color:var(--muted);font-size:12px">${fmt(gaPrecoLoja(p))} · ${gaFotosLoja(p).length} foto(s)</div></div>
+          <button class="cb-b ${ja ? "" : "cb-b-g"}" onclick="gaLojaMarca('${gaEsc(String(p["ID"]))}')">${ja ? "✓ Na lista" : "+ Postar"}</button></div>`; }).join("")
+        || "<div style='color:var(--muted)'>Nenhum produto com foto encontrado.</div>";
+    }
+    function gaLojaMarca(id) {
+      const k = "loja:" + id, p = (gaCatalogo || []).find(x => String(x["ID"]) === String(id));
+      if (gaPostSel[k]) delete gaPostSel[k];
+      else if (p) gaPostSel[k] = { loja: String(id), preco: gaPrecoLoja(p), titulo: p["Nome do Produto"], fotosUrls: gaFotosLoja(p),
+                                   fotos: [...Array(Math.min(4, gaFotosLoja(p).length)).keys()] };
+      gaPostBarra(); gaLojaFiltrar();
+    }
+    function gaPostFotosLoja(k) {
+      const x = gaPostSel[k]; if (!x) return;
+      gaPickAbrir(-1, { titulo: "Fotos deste post", dica: GA_DICA_VIDEO, max: 10, inicial: x.fotos, botao: "Usar estas fotos", fotos: x.fotosUrls,
+        aoConfirmar: () => {
+          if (!window._gaSel.length) { document.getElementById("gaPickMsg").textContent = "👆 Escolha ao menos 1 foto."; return; }
+          x.fotos = window._gaSel.slice(0, 10); document.getElementById("gaPick").remove(); gaPostBarra();
+        } });
     }
     function gaPostFotos(i) {
       const k = gaChave(gaItens[i]);
@@ -6269,11 +6338,12 @@
     }
     function gaPostLimpar() { gaPostSel = {}; gaPostBarra(); gaRender(gaPedAtual && gaPedAtual.Modo); }
     async function gaPostPreparar() {
-      const itens = Object.values(gaPostSel).map(({ fila, pos, preco, fotos }) => ({ fila, pos, preco, fotos }));
+      const itens = Object.values(gaPostSel).map(({ fila, pos, loja, preco, fotos }) => (loja ? { loja, preco, fotos } : { fila, pos, preco, fotos }));
       if (!itens.length) return;
       try {
         const r = await apiPost("garimpoPedir", { modo: "post", termo: "", qtd: itens.length,
-          params: { itens, wpp: gaWpp(), tipo: document.getElementById("gaPostTipo").value } });
+          params: { itens, wpp: gaWpp(), tipo: document.getElementById("gaPostTipo").value,
+                    abertura: document.getElementById("gaPostAb").checked, frase: document.getElementById("gaPostFrase").value.trim() } });
         if (!r.ok) throw new Error(r.error || "erro");
         toast(`Preparando ${itens.length} post(s) — ~20 s por produto ⏳`);
         gaPostSel = {}; gaPostBarra();
@@ -6290,10 +6360,18 @@
       gaPostDesenha();
     }
     function gaPostTexto(x) {
-      return `${x.titulo}\n${(x.destaques || []).slice(0, 3).map(t => "✅ " + t).join("\n")}\n💰 ${fmt(x.preco)}\n📲 Chama no WhatsApp: ${gaWpp()}`;
+      if (x.abertura) return `☀️ ${document.getElementById("gaPostFrase").value.trim() || "Novidades de hoje na GJ STORE 🔥"}\n🛒 Veja tudo na loja: ${x.link}\n📲 Ou chama no WhatsApp: ${gaWpp()}`;
+      return `${x.titulo}\n${(x.destaques || []).slice(0, 3).map(t => "✅ " + t).join("\n")}\n💰 ${fmt(x.preco)}\n` +
+        (x.loja_id && x.link ? `🛒 Ver na loja: ${x.link}\n` : "") + `📲 Chama no WhatsApp: ${gaWpp()}`;
+    }
+    // chave do "já postei": abertura é por postagem; produto, por origem
+    const gaPostKey = x => x.abertura ? "ab:" + (gaPedAtual ? gaPedAtual.ID : "") : x.fila + ":" + x.pos_origem;
+    function gaPostLink() {
+      const x = gaPostLista[gaPostI], link = x.link || ("https://wa.me/55" + gaWpp().replace(/\D/g, ""));
+      navigator.clipboard.writeText(link).then(() => toast("Link copiado 🔗 — no Instagram use o adesivo “Link”"), () => prompt("Copie o link:", link));
     }
     function gaPostDesenha() {
-      const x = gaPostLista[gaPostI], ov = document.getElementById("gaPost"), feito = gaPostados()[x.fila + ":" + x.pos_origem];
+      const x = gaPostLista[gaPostI], ov = document.getElementById("gaPost"), feito = gaPostados()[gaPostKey(x)];
       ov.innerHTML = `<div style="width:100%;max-width:420px;color:#fff">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
           <b>📣 ${gaPostI + 1} de ${gaPostLista.length} ${feito ? "· ✅ já postado" : ""}</b>
@@ -6301,15 +6379,16 @@
         ${x.erro ? `<div style="padding:20px;color:#e0a100">⚠️ Este não ficou pronto: ${gaEsc(x.erro)}</div>` :
           (x.video_url && !x.img_url ? `<video src="${gaEsc(x.video_url)}" controls playsinline style="width:100%;max-height:62vh;border-radius:12px;background:#000"></video>`
             : `<img src="${gaEsc(x.img_url)}" style="width:100%;max-height:62vh;object-fit:contain;border-radius:12px;background:#000">`)}
-        <div style="font-size:12px;color:#aaa;margin:6px 0">${gaEsc(x.titulo || "")} · ${fmt(x.preco)}</div>
+        <div style="font-size:12px;color:#aaa;margin:6px 0">${x.abertura ? "☀️ Abertura do dia — poste primeiro, com o link da loja" : gaEsc(x.titulo || "") + " · " + fmt(x.preco) + (x.loja_id ? " · 📦 da loja" : "")}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${x.img_url ? `<button class="cb-b cb-b-g" style="flex:1" onclick="gaPostar('img')">📤 Postar imagem</button>` : ""}
           ${x.video_url ? `<button class="cb-b cb-b-g" style="flex:1" onclick="gaPostar('video')">🎬 Postar vídeo</button>` : ""}
-          <button class="cb-b" style="flex:1" onclick="gaPostCopiar()">📋 Copiar texto</button></div>
+          <button class="cb-b" style="flex:1" onclick="gaPostCopiar()">📋 Copiar texto</button>
+          <button class="cb-b" style="flex:1" onclick="gaPostLink()">🔗 Copiar link</button></div>
         <div style="display:flex;gap:6px;margin-top:8px">
           <button class="cb-b" style="flex:1" ${gaPostI ? "" : "disabled"} onclick="gaPostI--;gaPostDesenha()">‹ Anterior</button>
           <button class="cb-b" style="flex:2" ${gaPostI < gaPostLista.length - 1 ? "" : "disabled"} onclick="gaPostI++;gaPostDesenha()">Próximo ›</button></div>
-        <div style="font-size:11px;color:#888;margin-top:8px;line-height:1.4">Toque em Postar e escolha <b>WhatsApp → Meu status</b> ou <b>Instagram → Story</b>. O texto já vai junto; se o app não colar, use “Copiar texto”.</div></div>`;
+        <div style="font-size:11px;color:#888;margin-top:8px;line-height:1.4">Toque em Postar e escolha <b>WhatsApp → Meu status</b> ou <b>Instagram → Story</b>. O texto já vai junto; se o app não colar, use “Copiar texto”. No Instagram, o link clicável é pelo adesivo <b>Link</b>: toque em “Copiar link” e cole no adesivo.</div></div>`;
     }
     function gaPostCopiar() {
       const t = gaPostTexto(gaPostLista[gaPostI]);
@@ -6324,7 +6403,7 @@
         try { await navigator.clipboard.writeText(texto); } catch (e) {}
         if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], text: texto });
         else { window.open(url, "_blank"); toast("Este aparelho não compartilha arquivo: abri para salvar, texto copiado", "err"); }
-        const p = gaPostados(); p[x.fila + ":" + x.pos_origem] = Date.now(); gaLS("ga_postados", JSON.stringify(p));
+        const p = gaPostados(); p[gaPostKey(x)] = Date.now(); gaLS("ga_postados", JSON.stringify(p));
         gaPostDesenha();
       } catch (e) { if (e.name !== "AbortError") toast("Não compartilhou: " + e.message, "err"); }
     }
@@ -6348,7 +6427,7 @@
     // Seletor de fotos reaproveitável: cadastro (até 15), vídeo da arte e postagem (até 10).
     // cfg: {titulo, dica, max, inicial:[índices], botao, aoConfirmar(i)}; a escolha fica em window._gaSel (ordem do toque).
     function gaPickAbrir(i, cfg) {
-      const d = gaItens[i], fotos = d.fotos || [], max = Math.min(fotos.length, cfg.max);
+      const fotos = cfg.fotos || (gaItens[i] || {}).fotos || [], max = Math.min(fotos.length, cfg.max);
       window._gaPickCfg = cfg; window._gaPickMax = cfg.max;
       const ov = document.createElement("div"); ov.id = "gaPick";
       ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:flex;align-items:flex-end;justify-content:center";
